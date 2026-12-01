@@ -41,8 +41,7 @@ public final class RANS {
     // working variables used by the encoder and decoder; initialize them lazily since
     // they consist of lots of small objects, and we don't want to instantiate them
     // until we actually use them
-    private ArithmeticDecoder[] D;
-    private RANSDecodingSymbol[][] decodingSymbols;
+    private final RANSDecoder decoder = new RANSDecoder();
     private RANSEncodingSymbol[][] encodingSymbols;
 
     // Lazy initialization of working memory for the encoder (the decoder uses initializeRANSDecoder)
@@ -63,37 +62,12 @@ public final class RANS {
         }
     }
 
-    // Ultima fork: decoding resets only the tables the block's order reads (order 0: context 0 only) and never
-    // the encoder tables; the full reset per block was ~14% of CRAM decode CPU. Unused rows are allocated lazily.
-    private void initializeRANSDecoder(final ORDER order) {
-        if (D == null) {
-            D = new ArithmeticDecoder[NUMBER_OF_SYMBOLS];
-            decodingSymbols = new RANSDecodingSymbol[NUMBER_OF_SYMBOLS][];
-        }
-        final int contexts = order == ORDER.ZERO ? 1 : NUMBER_OF_SYMBOLS;
-        for (int i = 0; i < contexts; i++) {
-            if (D[i] == null) {
-                D[i] = new ArithmeticDecoder();
-                decodingSymbols[i] = new RANSDecodingSymbol[NUMBER_OF_SYMBOLS];
-                for (int j = 0; j < NUMBER_OF_SYMBOLS; j++) {
-                    decodingSymbols[i][j] = new RANSDecodingSymbol();
-                }
-            } else {
-                D[i].reset();
-                for (int j = 0; j < NUMBER_OF_SYMBOLS; j++) {
-                    decodingSymbols[i][j].set(0, 0);
-                }
-            }
-        }
-    }
-
     public ByteBuffer uncompress(final ByteBuffer inBuffer) {
         if (inBuffer.remaining() == 0) {
             return EMPTY_BUFFER;
         }
 
         final ORDER order = ORDER.fromInt(inBuffer.get());
-        initializeRANSDecoder(order);
 
         inBuffer.order(ByteOrder.LITTLE_ENDIAN);
         final int inSize = inBuffer.getInt();
@@ -101,18 +75,35 @@ public final class RANS {
             throw new RuntimeException("Incorrect input length.");
         }
         final int outSize = inBuffer.getInt();
-        final ByteBuffer outBuffer = ByteBuffer.allocate(outSize);
-
+        final byte[] out = new byte[outSize];
+        // GRIDSS fork: RANSDecoder in place of D04/D14
+        final byte[] in;
+        final int start;
+        if (inBuffer.hasArray()) {
+            in = inBuffer.array();
+            start = inBuffer.arrayOffset() + inBuffer.position();
+        } else {
+            in = new byte[inBuffer.remaining()];
+            inBuffer.duplicate().get(in);
+            start = 0;
+        }
+        final int end;
         switch (order) {
             case ZERO:
-                return uncompressOrder0Way4(inBuffer, outBuffer);
+                end = decoder.uncompressOrder0(in, start, out);
+                break;
 
             case ONE:
-                return uncompressOrder1Way4(inBuffer, outBuffer);
+                end = decoder.uncompressOrder1(in, start, out);
+                break;
 
             default:
                 throw new RuntimeException("Unknown rANS order: " + order);
         }
+        if (inBuffer.hasArray()) {
+            inBuffer.position(end - inBuffer.arrayOffset());
+        }
+        return ByteBuffer.wrap(out);
     }
 
     public ByteBuffer compress(final ByteBuffer inBuffer, final ORDER order) {
@@ -179,19 +170,6 @@ public final class RANS {
 
         // rewind and write the prefix
         writeCompressionPrefix(ORDER.ONE, outBuffer, inSize, frequencyTableSize, compressedBlobSize);
-        return outBuffer;
-    }
-
-    private ByteBuffer uncompressOrder0Way4(final ByteBuffer inBuffer, final ByteBuffer outBuffer) {
-        Frequencies.readStatsOrder0(inBuffer, D[0], decodingSymbols[0]);
-        D04.uncompress(inBuffer, D[0], decodingSymbols[0], outBuffer);
-
-        return outBuffer;
-    }
-
-    private ByteBuffer uncompressOrder1Way4(final ByteBuffer in, final ByteBuffer outBuffer) {
-        Frequencies.readStatsOrder1(in, D, decodingSymbols);
-        D14.uncompress(in, outBuffer, D, decodingSymbols);
         return outBuffer;
     }
 
