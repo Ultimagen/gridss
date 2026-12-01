@@ -44,6 +44,7 @@ import htsjdk.utils.ValidationUtils;
 import java.io.*;
 import java.lang.reflect.Array;
 import java.math.BigInteger;
+import java.nio.ByteBuffer;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -522,12 +523,38 @@ public class Slice {
 
         for (final CRAMCompressionRecord record : cramCompressionRecords) {
             // resolve quality scores:
-            record.resolveQualityScores();
+            // GRIDSS fork: preserved scores with none missing are left unchanged by resolveQualityScores, and checking
+            // for a missing score 8 bytes at a time is far faster than its per-score loop (~4% of decode CPU)
+            final byte[] preservedScores = record.isForcePreserveQualityScores() ? record.getQualityScores() : null;
+            if (preservedScores == null || preservedScores.length == 0 || hasMissingQualityScore(preservedScores)) {
+                record.resolveQualityScores();
+            }
 
             // in this last pass, set all records as normalized
             record.setIsNormalized();
         }
      }
+
+    /**
+     * @return true when any score is CRAMCompressionRecord.MISSING_QUALITY_SCORE (0xFF)
+     */
+    static boolean hasMissingQualityScore(final byte[] scores) {
+        final ByteBuffer longs = ByteBuffer.wrap(scores);
+        int i = 0;
+        for (; i + Long.BYTES <= scores.length; i += Long.BYTES) {
+            // 0xFF bytes become 0x00; (x - 0x01..) & ~x & 0x80.. is non-zero exactly when x has a zero byte
+            final long x = ~longs.getLong(i);
+            if (((x - 0x0101010101010101L) & ~x & 0x8080808080808080L) != 0) {
+                return true;
+            }
+        }
+        for (; i < scores.length; i++) {
+            if (scores[i] == CRAMCompressionRecord.MISSING_QUALITY_SCORE) {
+                return true;
+            }
+        }
+        return false;
+    }
 
     private int caclulateNumberOfBlocks() {
         // Each Slice has 1 core data block, plus zero or more external data blocks.

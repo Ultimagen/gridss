@@ -26,6 +26,7 @@ import htsjdk.samtools.cram.structure.*;
 
 import java.nio.charset.Charset;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -46,6 +47,10 @@ public final class CramRecordReader {
     private final DataSeriesReader<Integer> distanceToNextFragmentCodec;
     private final Map<Integer, DataSeriesReader<byte[]>> tagValueCodecs;
     private final Set<Integer> skippedTagIds;
+    // GRIDSS fork: per tag ID list, the IDs and readers of its tags that are not skipped, resolved once per slice in
+    // place of a boxed tagValueCodecs lookup and a skippedTagIds lookup for every tag of every record (~2% of decode CPU)
+    private final int[][] tagIdsByList;
+    private final DataSeriesReader<byte[]>[][] tagValueCodecsByList;
     private final DataSeriesReader<Integer> numberOfReadFeaturesCodec;
     private final DataSeriesReader<Integer> readFeaturePositionCodec;
     private final DataSeriesReader<Byte> readFeatureCodeCodec;
@@ -141,6 +146,37 @@ public final class CramRecordReader {
                                 DataSeriesType.BYTE_ARRAY,
                                 mapEntry.getValue(),
                                 sliceBlocksReadStreams)));
+
+        final byte[][][] tagIdDictionary = compressionHeader.getTagIDDictionary();
+        if (tagIdDictionary == null) {
+            tagIdsByList = null;
+            tagValueCodecsByList = null;
+        } else {
+            tagIdsByList = new int[tagIdDictionary.length][];
+            @SuppressWarnings("unchecked")
+            final DataSeriesReader<byte[]>[][] codecsByList = new DataSeriesReader[tagIdDictionary.length][];
+            tagValueCodecsByList = codecsByList;
+            for (int list = 0; list < tagIdDictionary.length; list++) {
+                final byte[][] ids = tagIdDictionary[list];
+                final int[] keptIds = new int[ids.length];
+                @SuppressWarnings("unchecked")
+                final DataSeriesReader<byte[]>[] keptCodecs = new DataSeriesReader[ids.length];
+                int kept = 0;
+                for (final byte[] name : ids) {
+                    final int id = ReadTag.name3BytesToInt(name);
+                    final DataSeriesReader<byte[]> dataSeriesReader = tagValueCodecs.get(id);
+                    if (dataSeriesReader == null && skippedTagIds.contains(id)) {
+                        continue;
+                    }
+                    // a null reader for a tag that is not skipped is kept, failing as before when a record has the tag
+                    keptIds[kept] = id;
+                    keptCodecs[kept] = dataSeriesReader;
+                    kept++;
+                }
+                tagIdsByList[list] = Arrays.copyOf(keptIds, kept);
+                tagValueCodecsByList[list] = Arrays.copyOf(keptCodecs, kept);
+            }
+        }
     }
 
     /**
@@ -216,23 +252,17 @@ public final class CramRecordReader {
         }
 
         List<ReadTag> readTags = null;
-        final Integer tagIdList = tagIdListCodec.readData();
-        final byte[][] ids = compressionHeader.getTagIDDictionary()[tagIdList];
+        final int tagIdList = tagIdListCodec.readData();
+        final int[] ids = tagIdsByList[tagIdList];
         if (ids.length > 0) {
+            final DataSeriesReader<byte[]>[] codecs = tagValueCodecsByList[tagIdList];
             readTags = new ArrayList<>(ids.length);
             for (int i = 0; i < ids.length; i++) {
-                final int id = ReadTag.name3BytesToInt(ids[i]);
-                final DataSeriesReader<byte[]> dataSeriesReader = tagValueCodecs.get(id);
-                if (dataSeriesReader == null && skippedTagIds.contains(id)) {
-                    continue;
-                }
-                final ReadTag tag = new ReadTag(id, dataSeriesReader.readData(), validationStringency);
+                final ReadTag tag = new ReadTag(ids[i], codecs[i].readData(), validationStringency);
                 readTags.add(tag);
             }
-            if (readTags.isEmpty()) {
-                readTags = null; // every tag skipped; CRAMCompressionRecord takes null, not an empty list
-            }
         }
+        // a list whose tags are all skipped leaves readTags null; CRAMCompressionRecord takes null, not an empty list
 
         int mappingQuality = 0;
         List<ReadFeature> readFeatures = null;
