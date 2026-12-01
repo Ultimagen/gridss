@@ -1346,7 +1346,14 @@ get_partner_anchor_sequence = function(gr, anchor_length, refgenome) {
 }
 get_anchor_support_width = function(vcf, gr) {
   # Does not take into account breakpoint interval encoded by the XNX CIGAR elements
-  return(GenomicAlignments::cigarWidthAlongReferenceSpace(info(vcf[names(gr)])$SC, N.regions.removed=TRUE) - 1)
+  cigar = info(vcf[names(gr)])$SC
+  # GenomicAlignments >= 1.49.1 moved its CIGAR utilities to cigarillo and made cigarWidthAlongReferenceSpace defunct
+  if (requireNamespace("cigarillo", quietly=TRUE)) {
+    width = cigarillo::cigar_extent_along_ref(cigar, N.regions.removed=TRUE)
+  } else {
+    width = GenomicAlignments::cigarWidthAlongReferenceSpace(cigar, N.regions.removed=TRUE)
+  }
+  return(width - 1)
 }
 get_partner_anchor_support_width = function(vcf, gr) {
   result = get_anchor_support_width(vcf, gr)
