@@ -551,7 +551,6 @@ public class NonReferenceContigAssemblerTest extends TestHelper {
 		AssemblyAttributes aa = new AssemblyAttributes(output.get(0));
 		assertTrue(output.get(0).hasAttribute(SamTags.UNANCHORED));
 		assertEquals("10S1X29N1X", output.get(0).getCigarString());
-		assertEquals(0, aa.getSupportingReadCount(0, null, null, null));
 		//  0 1 2 3 4 5 6 7 8 9 0 1 2 3
 		// M M M M M M M M M M * * - -
 		assertEquals(0, aa.getSupportingReadCount(0, null, null, null, null));
