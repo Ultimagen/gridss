@@ -151,4 +151,15 @@ public class ChimericAlignmentTest {
 				Range.closedOpen(0, 5))),
 				ChimericAlignment.getUnalignedIntervals(list));
 	}
+	@Test
+	public void toString_should_match_sa_format() {
+		for (ChimericAlignment ca : new ChimericAlignment[] {
+				new ChimericAlignment("chr1", 100, true, TextCigarCodec.decode("10S20M"), 60, 3),
+				new ChimericAlignment("chrUn_KI270302v1", 1, false, TextCigarCodec.decode("5M1I5M"), 0),
+				new ChimericAlignment(null, -1, false, null, 255),
+		}) {
+			assertEquals(String.format("%s,%d,%s,%s,%d,%s", ca.rname, ca.pos, ca.isNegativeStrand ? "-" : "+", ca.cigar, ca.mapq, ca.nm == null ? "" : ca.nm.toString()), ca.toString());
+		}
+		assertEquals("chr1,100,-,10S20M,60,3", new ChimericAlignment("chr1,100,-,10S20M,60,3").toString());
+	}
 }

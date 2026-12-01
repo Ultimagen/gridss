@@ -174,7 +174,15 @@ public class ChimericAlignment {
 	}
 	@Override
 	public String toString() {
-		return String.format("%s,%d,%s,%s,%d,%s", rname, pos, isNegativeStrand ? "-" : "+", cigar, mapq, nm == null ? "" : nm.toString());
+		// as String.format("%s,%d,%s,%s,%d,%s", ...) without the format parsing, which was most of this method's CPU
+		return new StringBuilder()
+				.append(rname).append(',')
+				.append(pos).append(',')
+				.append(isNegativeStrand ? "-" : "+").append(',')
+				.append(cigar).append(',')
+				.append(mapq).append(',')
+				.append(nm == null ? "" : nm.toString())
+				.toString();
 	}
 	@Override
 	public int hashCode() {
