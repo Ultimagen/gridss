@@ -1,6 +1,7 @@
 package au.edu.wehi.idsv;
 
-import au.edu.wehi.idsv.util.SlidingWindowList;
+import au.edu.wehi.idsv.util.IntMinHeap;
+import au.edu.wehi.idsv.util.IntSlidingWindow;
 import au.edu.wehi.idsv.visualisation.TrackedBuffer;
 import com.google.common.collect.*;
 import gridss.analysis.IdsvMetrics;
@@ -9,7 +10,6 @@ import htsjdk.samtools.SAMRecord;
 import java.io.Closeable;
 import java.util.Iterator;
 import java.util.List;
-import java.util.PriorityQueue;
 
 /**
  * Counts the number of reads and read pairs providing support for the
@@ -22,9 +22,10 @@ public class SequentialReferenceCoverageLookup implements Closeable, ReferenceCo
 	private final int category;
 	private final List<Closeable> toClose = Lists.newArrayList();
 	private final PeekingIterator<CoverageRead> reads;
-	private final PriorityQueue<Integer> currentReferenceRead = Queues.newPriorityQueue();
-	private final PriorityQueue<Integer> currentStartReferencePairs = Queues.newPriorityQueue();
-	private final PriorityQueue<Integer> currentEndReferencePairs = Queues.newPriorityQueue();
+	// ints without boxing: the boxed queues and windows were most of this lookup's CPU
+	private final IntMinHeap currentReferenceRead = new IntMinHeap();
+	private final IntMinHeap currentStartReferencePairs = new IntMinHeap();
+	private final IntMinHeap currentEndReferencePairs = new IntMinHeap();
 	/**
 	 * Maximum distance from read alignment start to last concordant support position 
 	 */
@@ -32,8 +33,8 @@ public class SequentialReferenceCoverageLookup implements Closeable, ReferenceCo
 	private int currentReferenceIndex = -1;
 	private int currentPosition;
 	private int largestWindow;
-	private SlidingWindowList<Integer> readCounts;
-	private SlidingWindowList<Integer> pairCounts;
+	private IntSlidingWindow readCounts;
+	private IntSlidingWindow pairCounts;
 	/**
 	 * Used to check the data is sequential
 	 */
@@ -78,15 +79,13 @@ public class SequentialReferenceCoverageLookup implements Closeable, ReferenceCo
 		}
 		toClose.clear();
 	}
-	private int getCount(SlidingWindowList<Integer> counts, int referenceIndex, int position) {
+	private int getCount(IntSlidingWindow counts, int referenceIndex, int position) {
 		if (counts.size() <= position) return 0;
 		// 10 10 0 good
 		// 2 1 1 good
 		// 0 1 1 bad
 		if (position < counts.size() - counts.getWindowSize()) throw new IllegalArgumentException(String.format("position %d outside of window of size %d ending at position %d", position, counts.getWindowSize(), counts.size()));
-		Integer count = counts.get(position);
-		if (count == null) return 0;
-		return (int)count;
+		return counts.get(position);
 	}
 	/* (non-Javadoc)
 	 * @see au.edu.wehi.idsv.ReferenceCoverageLookup#readsSupportingNoBreakendAfter(int, int)
@@ -125,8 +124,8 @@ public class SequentialReferenceCoverageLookup implements Closeable, ReferenceCo
 			currentReferenceRead.clear();
 			currentStartReferencePairs.clear();
 			currentEndReferencePairs.clear();
-			readCounts = new SlidingWindowList<Integer>(largestWindow);
-			pairCounts = new SlidingWindowList<Integer>(largestWindow);
+			readCounts = new IntSlidingWindow(largestWindow);
+			pairCounts = new IntSlidingWindow(largestWindow);
 		}
 		// skip until we're close to out window
 		while (reads.hasNext() && reads.peek().referenceIndex < currentReferenceIndex) {
