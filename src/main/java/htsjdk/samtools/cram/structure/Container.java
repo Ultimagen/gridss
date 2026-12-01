@@ -18,6 +18,7 @@
 package htsjdk.samtools.cram.structure;
 
 import htsjdk.samtools.*;
+import htsjdk.samtools.cram.CramDecodeSettings;
 import htsjdk.samtools.cram.BAIEntry;
 import htsjdk.samtools.cram.CRAIEntry;
 import htsjdk.samtools.cram.CRAMException;
@@ -317,7 +318,7 @@ public class Container {
             final CompressorCache compressorCache,
             final SAMFileHeader samFileHeader) {
         final List<SAMRecord> samRecords = new ArrayList<>(getContainerHeader().getNumberOfRecords());
-        final String[][] skippedTags = SkippedTags.namesByTagIdList(getCompressionHeader(), Defaults.CRAM_SKIP_TAGS);
+        final String[][] skippedTags = SkippedTags.namesByTagIdList(getCompressionHeader(), CramDecodeSettings.skipTag());
         for (final Slice slice : getSlices()) {
             final List<CRAMCompressionRecord> cramCompressionRecords = slice.deserializeCRAMRecords(compressorCache, validationStringency);
             // before we convert to SAMRecord, we need to normalize the CRAMCompressionRecord in each Slice

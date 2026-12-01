@@ -1,6 +1,7 @@
 package au.edu.wehi.idsv;
 
 import com.google.common.collect.Iterators;
+import htsjdk.samtools.QueryInterval;
 import htsjdk.samtools.SAMFileHeader.SortOrder;
 import htsjdk.samtools.SAMRecord;
 import htsjdk.samtools.SAMRecordIterator;
@@ -55,6 +56,7 @@ public class CoverageReadTee {
 	private final ArrayDeque<Chunk> coverageChunks = new ArrayDeque<>();
 	private Chunk tail;
 	private CoverageReadWindows windows;
+	private QueryInterval[] decodeIntervals;
 	private int coverageBuffered = 0;
 	private int maxCoverageBufferedSeen = 0;
 	private int maxEvidencePendingSeen = 0;
@@ -83,13 +85,32 @@ public class CoverageReadTee {
 		this.windows = windows;
 	}
 
+	/**
+	 * Decode only the records overlapping these intervals, if the file is indexed. Both consumers then see
+	 * only those records. Must be set before either side is claimed.
+	 * @param intervals sorted, non-overlapping intervals, as from {@link QueryInterval#optimizeIntervals}
+	 */
+	public synchronized void setDecodeIntervals(QueryInterval[] intervals) {
+		this.decodeIntervals = intervals;
+	}
+
+	/**
+	 * The records of the file the tee shares. The coverage side's own decode must see the same records
+	 * in the same order, so it can skip those it has already seen.
+	 */
+	private SAMRecordIterator open(SamReader r) {
+		SAMRecordIterator it = decodeIntervals != null && r.hasIndex() ? r.queryOverlapping(decodeIntervals) : r.iterator();
+		it.assertSorted(SortOrder.coordinate);
+		return it;
+	}
+
 	private boolean isQueuedForCoverage(SAMRecord r) {
 		return CoverageRead.isCounted(r, ignoreDuplicates)
 				&& (windows == null || windows.isCountable(r.getReferenceIndex(), r.getAlignmentStart()));
 	}
 
 	/**
-	 * Every record of the file, in file order, or null if already claimed.
+	 * Every record of the file (or of the decode intervals), in file order, or null if already claimed.
 	 */
 	public synchronized CloseableIterator<SAMRecord> claimEvidenceIterator() {
 		if (evidenceClaimed) return null;
@@ -123,8 +144,7 @@ public class CoverageReadTee {
 		if (!rawOpened) {
 			rawOpened = true;
 			reader = sharedReaderFactory.get();
-			raw = reader.iterator();
-			raw.assertSorted(SortOrder.coordinate);
+			raw = open(reader);
 		}
 		if (raw == null || !raw.hasNext()) return null;
 		taken++;
@@ -259,8 +279,9 @@ public class CoverageReadTee {
 		}
 		private void openOwn(long skip) {
 			ownReader = coverageReaderFactory.get();
-			ownRaw = ownReader.iterator();
-			ownRaw.assertSorted(SortOrder.coordinate);
+			synchronized (CoverageReadTee.this) {
+				ownRaw = open(ownReader);
+			}
 			for (long i = 0; i < skip && ownRaw.hasNext(); i++) {
 				ownRaw.next();
 			}

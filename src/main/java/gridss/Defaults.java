@@ -30,6 +30,16 @@ public class Defaults {
 	 * Records queued for evidence allocation before reference coverage stops sharing the decode
 	 */
 	public static final int ANNOTATE_SHARED_DECODE_MAX_EVIDENCE_RECORDS;
+	/**
+	 * AnnotateVariants decodes CRAM containers on every available processor and leaves out the tags GRIDSS never reads,
+	 * unless samjdk.cram_decode_threads or samjdk.cram_skip_tags set them explicitly
+	 */
+	public static final boolean ANNOTATE_AUTO_CRAM_DECODE;
+	/**
+	 * The decode AnnotateVariants shares between evidence allocation and reference coverage reads only the records near calls,
+	 * if the input is indexed
+	 */
+	public static final boolean ANNOTATE_WINDOWED_DECODE;
 	static {
 		IGNORE_FILE_TIMESTAMPS = Boolean.valueOf(System.getProperty("gridss.ignoreTimestamps", "true"));
 		ASYNC_BUFFERS = Integer.parseInt(System.getProperty("gridss.async.buffers", "2"));
@@ -42,5 +52,7 @@ public class Defaults {
 		ANNOTATE_SHARED_DECODE = Boolean.valueOf(System.getProperty("gridss.annotate.shared_decode", "true"));
 		ANNOTATE_SHARED_DECODE_MAX_COVERAGE_READS = Integer.parseInt(System.getProperty("gridss.annotate.shared_decode.max_coverage_reads", "4194304"));
 		ANNOTATE_SHARED_DECODE_MAX_EVIDENCE_RECORDS = Integer.parseInt(System.getProperty("gridss.annotate.shared_decode.max_evidence_records", "10000"));
+		ANNOTATE_AUTO_CRAM_DECODE = Boolean.valueOf(System.getProperty("gridss.annotate.auto_cram_decode", "true"));
+		ANNOTATE_WINDOWED_DECODE = Boolean.valueOf(System.getProperty("gridss.annotate.windowed_decode", "true"));
 	}
 }

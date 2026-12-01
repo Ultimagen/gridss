@@ -17,10 +17,10 @@
  */
 package htsjdk.samtools.cram.encoding.reader;
 
-import htsjdk.samtools.Defaults;
 import htsjdk.samtools.SAMFlag;
 import htsjdk.samtools.SAMRecord;
 import htsjdk.samtools.ValidationStringency;
+import htsjdk.samtools.cram.CramDecodeSettings;
 import htsjdk.samtools.cram.encoding.readfeatures.*;
 import htsjdk.samtools.cram.structure.*;
 
@@ -89,7 +89,7 @@ public final class CramRecordReader {
         this.slice = slice;
         this.compressionHeader = slice.getCompressionHeader();
         this.validationStringency = validationStringency;
-        final SkippedTags skippedTags = new SkippedTags(compressionHeader, Defaults.CRAM_SKIP_TAGS);
+        final SkippedTags skippedTags = new SkippedTags(compressionHeader, CramDecodeSettings.skipTag());
         this.skippedTagIds = skippedTags.tagIds;
         this.sliceBlocksReadStreams = new SliceBlocksReadStreams(slice.getSliceBlocks(), compressorCache, skippedTags.contentIds);
 

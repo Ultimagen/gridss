@@ -16,6 +16,7 @@
 package htsjdk.samtools;
 
 import htsjdk.samtools.SAMFileHeader.SortOrder;
+import htsjdk.samtools.cram.CramDecodeSettings;
 import htsjdk.samtools.cram.build.CRAMReferenceRegion;
 import htsjdk.samtools.cram.build.CramContainerIterator;
 import htsjdk.samtools.cram.build.CramSpanContainerIterator;
@@ -78,7 +79,7 @@ public class CRAMIterator implements SAMRecordIterator, Closeable {
     public CRAMIterator(final InputStream inputStream,
                         final CRAMReferenceSource referenceSource,
                         final ValidationStringency validationStringency) {
-        this(inputStream, referenceSource, validationStringency, Defaults.CRAM_DECODE_THREADS, Defaults.CRAM_DECODE_DEPTH);
+        this(inputStream, referenceSource, validationStringency, CramDecodeSettings.decodeThreads(), CramDecodeSettings.decodeDepth());
     }
 
     CRAMIterator(final InputStream inputStream,
@@ -107,7 +108,7 @@ public class CRAMIterator implements SAMRecordIterator, Closeable {
                         final QueryInterval[] queryIntervals,
                         final long[] coordinates) {
         this(seekableStream, referenceSource, validationStringency, queryIntervals, coordinates,
-                Defaults.CRAM_DECODE_THREADS, Defaults.CRAM_DECODE_DEPTH);
+                CramDecodeSettings.decodeThreads(), CramDecodeSettings.decodeDepth());
     }
 
     CRAMIterator(final SeekableStream seekableStream,
@@ -358,7 +359,8 @@ public class CRAMIterator implements SAMRecordIterator, Closeable {
     public SAMRecord next() {
         if (hasNext()) {
             SAMRecord samRecord = samRecordIterator.next();
-            if (validationStringency != ValidationStringency.SILENT) {
+            // GRIDSS fork: validation can be switched off, see CramDecodeSettings.validateRecords
+            if (validationStringency != ValidationStringency.SILENT && CramDecodeSettings.validateRecords()) {
                 SAMUtils.processValidationErrors(samRecord.isValid(), samRecordIndex++, validationStringency);
             }
             return samRecord;

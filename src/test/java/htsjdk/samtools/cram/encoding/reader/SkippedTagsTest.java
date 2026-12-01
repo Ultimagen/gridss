@@ -4,6 +4,7 @@ import htsjdk.samtools.CRAMFileWriter;
 import htsjdk.samtools.SAMFileHeader;
 import htsjdk.samtools.SAMReadGroupRecord;
 import htsjdk.samtools.SAMRecord;
+import htsjdk.samtools.cram.CramDecodeSettings;
 import htsjdk.samtools.cram.build.CramContainerIterator;
 import htsjdk.samtools.cram.io.ITF8;
 import htsjdk.samtools.cram.ref.ReferenceSource;
@@ -77,6 +78,13 @@ public class SkippedTagsTest {
                 Assert.assertFalse(dataSeries.name(), skipped.contentIds.contains(dataSeries.getExternalBlockContentId()));
             }
         }
+    }
+
+    @Test
+    public void skips_every_tag_with_own_blocks_except_kept_ones() {
+        final CompressionHeader header = writeAndReadHeader();
+        final SkippedTags skipped = new SkippedTags(header, CramDecodeSettings.skipAllBut(new HashSet<>(Arrays.asList("NM", "RG"))));
+        Assert.assertEquals(new HashSet<>(Arrays.asList(tagId("t0", 'Z'), tagId("tp", 'B'))), skipped.tagIds);
     }
 
     @Test

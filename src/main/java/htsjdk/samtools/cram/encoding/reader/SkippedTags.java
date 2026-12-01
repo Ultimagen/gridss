@@ -1,5 +1,6 @@
 package htsjdk.samtools.cram.encoding.reader;
 
+import htsjdk.samtools.cram.CramDecodeSettings;
 import htsjdk.samtools.cram.io.ITF8;
 import htsjdk.samtools.cram.structure.CompressionHeader;
 import htsjdk.samtools.cram.structure.DataSeries;
@@ -13,9 +14,10 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 
 /**
- * GRIDSS fork: the tags of a container that CRAM decode can leave out (samjdk.cram_skip_tags).
+ * GRIDSS fork: the tags of a container that CRAM decode can leave out ({@link CramDecodeSettings#skipTag()}).
  *
  * A tag is skipped only if all its data sits in external blocks that no other data series or kept tag reads,
  * so leaving those blocks compressed and unread changes nothing else in the decode.
@@ -26,7 +28,14 @@ public final class SkippedTags {
     final Set<Integer> contentIds = new HashSet<>();
 
     SkippedTags(final CompressionHeader header, final Set<String> names) {
-        if (names.isEmpty()) {
+        this(header, CramDecodeSettings.skipListed(names));
+    }
+
+    /**
+     * @param skip whether to leave out the tag with this two-character name, if its blocks allow
+     */
+    SkippedTags(final CompressionHeader header, final Predicate<String> skip) {
+        if (skip == CramDecodeSettings.SKIP_NONE) {
             return;
         }
         final Map<Integer, Set<Integer>> candidates = new HashMap<>();
@@ -34,7 +43,7 @@ public final class SkippedTags {
         for (final Map.Entry<Integer, EncodingDescriptor> e : header.getTagEncodingMap().entrySet()) {
             final Set<Integer> ids = new HashSet<>();
             final boolean externalOnly = collectExternalIds(e.getValue().getEncodingID(), e.getValue().getEncodingParameters(), ids);
-            if (externalOnly && names.contains(tagName(e.getKey()))) {
+            if (externalOnly && skip.test(tagName(e.getKey()))) {
                 candidates.put(e.getKey(), ids);
             } else {
                 readByOthers.addAll(ids);
@@ -58,7 +67,14 @@ public final class SkippedTags {
      * @return for each tag ID list of the header's dictionary, the names of its skipped tags; null if none is skipped
      */
     public static String[][] namesByTagIdList(final CompressionHeader header, final Set<String> names) {
-        final Set<Integer> skipped = new SkippedTags(header, names).tagIds;
+        return namesByTagIdList(header, CramDecodeSettings.skipListed(names));
+    }
+
+    /**
+     * @return for each tag ID list of the header's dictionary, the names of its skipped tags; null if none is skipped
+     */
+    public static String[][] namesByTagIdList(final CompressionHeader header, final Predicate<String> skip) {
+        final Set<Integer> skipped = new SkippedTags(header, skip).tagIds;
         if (skipped.isEmpty()) {
             return null;
         }

@@ -1,6 +1,7 @@
 package au.edu.wehi.idsv;
 
 import com.google.common.collect.Lists;
+import htsjdk.samtools.QueryInterval;
 import htsjdk.samtools.SAMRecord;
 import htsjdk.samtools.SamReader;
 import htsjdk.samtools.SamReaderFactory;
@@ -77,6 +78,27 @@ public class CoverageReadTeeTest extends IntermediateFilesTest {
 		} catch (IOException e) {
 			throw new UncheckedIOException(e);
 		}
+	}
+	private static final QueryInterval[] DECODE_INTERVALS = QueryInterval.optimizeIntervals(new QueryInterval[] {
+			new QueryInterval(0, 800, 1200), new QueryInterval(0, 3000, 3100), new QueryInterval(2, 4000, 4500) });
+	private List<SAMRecord> overlapping(QueryInterval[] intervals) {
+		try (SamReader reader = SamReaderFactory.makeDefault().open(input)) {
+			return Lists.newArrayList(reader.queryOverlapping(intervals));
+		} catch (IOException e) {
+			throw new UncheckedIOException(e);
+		}
+	}
+	private List<String> expectedRecords(QueryInterval[] intervals) {
+		List<String> result = new ArrayList<>();
+		for (SAMRecord r : overlapping(intervals)) result.add(r.getSAMString());
+		return result;
+	}
+	private List<String> expectedCoverage(QueryInterval[] intervals) {
+		List<String> result = new ArrayList<>();
+		for (SAMRecord r : overlapping(intervals)) {
+			if (CoverageRead.isCounted(r, true)) result.add(key(CoverageRead.create(r, pairing)));
+		}
+		return result;
 	}
 	private static String key(CoverageRead r) {
 		return r.referenceIndex + ":" + r.alignmentStart + "-" + r.alignmentEnd + ">" + r.pairMateStart;
@@ -274,5 +296,32 @@ public class CoverageReadTeeTest extends IntermediateFilesTest {
 		assertTrue(w.isCountable(1, 50));
 		assertFalse(w.isCountable(1, 51));
 		assertFalse(w.isCountable(2, 1));
+	}
+	@Test
+	public void both_consumers_should_see_only_records_overlapping_decode_intervals() {
+		createRandomInput(3000, 11);
+		CoverageReadTee tee = tee(1 << 20, 1000);
+		tee.setDecodeIntervals(DECODE_INTERVALS);
+		CloseableIterator<SAMRecord> eit = tee.claimEvidenceIterator();
+		CloseableIterator<CoverageRead> cit = tee.claimCoverageIterator();
+		List<String> records = drainEvidence(eit, true);
+		assertEquals(expectedRecords(DECODE_INTERVALS), records);
+		assertTrue(records.size() > 0);
+		assertTrue(records.size() < expectedRecords().size() / 2);
+		assertEquals(expectedCoverage(DECODE_INTERVALS), drainCoverage(cit));
+		assertEquals(-1, tee.getDetachedAt());
+		assertEquals(1, opened);
+	}
+	@Test
+	public void detached_coverage_should_resume_within_decode_intervals() {
+		createRandomInput(3000, 12);
+		CoverageReadTee tee = tee(20, 1000);
+		tee.setDecodeIntervals(DECODE_INTERVALS);
+		CloseableIterator<SAMRecord> eit = tee.claimEvidenceIterator();
+		CloseableIterator<CoverageRead> cit = tee.claimCoverageIterator();
+		assertEquals(expectedRecords(DECODE_INTERVALS), drainEvidence(eit, true));
+		assertTrue(tee.getDetachedAt() > 0);
+		assertEquals(expectedCoverage(DECODE_INTERVALS), drainCoverage(cit));
+		assertEquals(2, opened);
 	}
 }
