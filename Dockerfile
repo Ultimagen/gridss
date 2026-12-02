@@ -191,8 +191,8 @@ RUN Rscript -e 'options(Ncpus=8L, repos="https://cloud.r-project.org/", warn=2);
 		cat("ERROR: Failed to install packages:", paste(failed, collapse=", "), "\n"); \
 		quit(status=1); \
 	}'
-# Pinned: unpinned, a rebuild silently moved 3.23 -> 3.24, where cigarWidthAlongReferenceSpace() is defunct
-ARG BIOCONDUCTOR_VERSION=3.24
+# Pinned: an unpinned rebuild moved to 3.24, whose package changes break link_breakpoints.R
+ARG BIOCONDUCTOR_VERSION=3.23
 RUN Rscript -e 'options(Ncpus=8L, repos="https://cloud.r-project.org/", warn=2); \
 	library(BiocManager); \
 	packages <- c("StructuralVariantAnnotation", "VariantAnnotation", "rtracklayer", "BSgenome", "Rsamtools"); \
