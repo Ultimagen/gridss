@@ -1348,7 +1348,7 @@ get_partner_anchor_sequence = function(gr, anchor_length, refgenome) {
 }
 get_anchor_support_width = function(vcf, gr) {
   # Does not take into account breakpoint interval encoded by the XNX CIGAR elements
-  return(GenomicAlignments::cigarWidthAlongReferenceSpace(info(vcf[names(gr)])$SC, N.regions.removed=TRUE) - 1)
+  return(cigarillo::cigar_extent_along_ref(info(vcf[names(gr)])$SC, N.regions.removed=TRUE) - 1)
 }
 get_partner_anchor_support_width = function(vcf, gr) {
   result = get_anchor_support_width(vcf, gr)
