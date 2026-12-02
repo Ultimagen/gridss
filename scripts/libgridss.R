@@ -691,9 +691,11 @@ transitive_breakpoints <- function(
       path_value2 = c(path_value2, rep(2 * max_traversed_length, sum(is_only_path))) # placeholder
       active_df = active_df %>% filter(is_only_path | is_best_path | is_second_best_path)
     }
+    # Computed once: top_n evaluates n per group, which ran unique() over all paths once per group
+    paths_per_start = as.integer(min(max_intermediate_paths, 1 + max_active_paths / (length(unique(active_df$terminal_start)) + 1)))
     active_df = active_df %>%
       group_by(terminal_start) %>%
-      top_n(as.integer(min(max_intermediate_paths, 1 + max_active_paths / (length(unique(active_df$terminal_start)) + 1))), wt=min_length) %>%
+      top_n(paths_per_start, wt=min_length) %>%
       ungroup()
     # check for terminal completion
     active_df = active_df %>% left_join(terminal_df, by=c("current_to"="queryHits", "terminal_end"="subjectHits"))
@@ -1346,7 +1348,7 @@ get_partner_anchor_sequence = function(gr, anchor_length, refgenome) {
 }
 get_anchor_support_width = function(vcf, gr) {
   # Does not take into account breakpoint interval encoded by the XNX CIGAR elements
-  return(GenomicAlignments::cigarWidthAlongReferenceSpace(info(vcf[names(gr)])$SC, N.regions.removed=TRUE) - 1)
+  return(cigarillo::cigar_extent_along_ref(info(vcf[names(gr)])$SC, N.regions.removed=TRUE) - 1)
 }
 get_partner_anchor_support_width = function(vcf, gr) {
   result = get_anchor_support_width(vcf, gr)
