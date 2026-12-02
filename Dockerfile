@@ -192,12 +192,15 @@ RUN Rscript -e 'options(Ncpus=8L, repos="https://cloud.r-project.org/", warn=2);
 		quit(status=1); \
 	}'
 # Bioconductor pinned to 3.23 (as in gridss:1.0.3): later releases break link_breakpoints.R
-# (GenomicAlignments >= 1.49.1, StructuralVariantAnnotation's partner() needing named GRanges)
+# (GenomicAlignments >= 1.49.1, StructuralVariantAnnotation's partner() needing named GRanges).
+# install.packages from the 3.23 repos: BiocManager::install refuses an out-of-date release over newer CRAN packages.
 ARG BIOCONDUCTOR_VERSION=3.23
 RUN Rscript -e 'options(Ncpus=8L, repos="https://cloud.r-project.org/", warn=2); \
 	library(BiocManager); \
 	packages <- c("StructuralVariantAnnotation", "VariantAnnotation", "rtracklayer", "BSgenome", "Rsamtools"); \
-	BiocManager::install(version="'$BIOCONDUCTOR_VERSION'", ask=FALSE, pkgs=packages); \
+	repos <- BiocManager::repositories(version="'$BIOCONDUCTOR_VERSION'"); print(repos); \
+	install.packages(c("BiocVersion", packages), repos=repos); \
+	print(installed.packages()[c("BiocVersion", packages, "GenomicAlignments", "GenomicRanges"), "Version"]); \
 	failed <- packages[!packages %in% installed.packages()[,"Package"]]; \
 	if(length(failed) > 0) { \
 		cat("ERROR: Failed to install Bioconductor packages:", paste(failed, collapse=", "), "\n"); \
