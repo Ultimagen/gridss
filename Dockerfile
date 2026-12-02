@@ -196,6 +196,7 @@ ARG BIOCONDUCTOR_VERSION=3.23
 RUN Rscript -e 'options(Ncpus=8L, repos="https://cloud.r-project.org/", warn=2); \
 	library(BiocManager); \
 	packages <- c("StructuralVariantAnnotation", "VariantAnnotation", "rtracklayer", "BSgenome", "Rsamtools"); \
+	BiocManager::install(version="'"${BIOCONDUCTOR_VERSION}"'", ask=FALSE); \
 	BiocManager::install(version="'"${BIOCONDUCTOR_VERSION}"'", ask=FALSE, pkgs=packages); \
 	failed <- packages[!packages %in% installed.packages()[,"Package"]]; \
 	if(length(failed) > 0) { \
