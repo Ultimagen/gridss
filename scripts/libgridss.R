@@ -599,6 +599,12 @@ get_db_comparision_df = function(dbExisting, dbNew, suffix=c(".old", ".new"), sa
 #' @param report When report is "shortest", only the shortest transitive breakpoint chain is reported,
 #' "all" reports all chains,
 #' and "max2" reports the two chains with the least number of hops
+#' @param max_adjacent_breakends breakpoints with more than this number of other
+#' breakends within adjacent_window bases of either of their breakends are excluded
+#' from transitive linkage (neither linked nor traversed through). Path search in
+#' such breakpoint-dense regions (typically repeats/artefacts) explodes combinatorially.
+#' Set to NA to disable.
+#' @param adjacent_window window (bases either side of a breakend) used to count adjacent breakends
 #' @return id of the
 transitive_breakpoints <- function(
     gr,
@@ -611,10 +617,25 @@ transitive_breakpoints <- function(
     max_hops=4,
     max_intermediate_paths=1000,
     max_active_paths=100000,
+    max_adjacent_breakends=500,
+    adjacent_window=1000,
     report=c("shortest", "max2", "all")) {
   ordinal_lookup = seq_len(length(gr))
   names(ordinal_lookup) = names(gr)
   partner_lookup = ordinal_lookup[gr$partner]
+  if (!is.na(max_adjacent_breakends) && length(gr) > 0) {
+    # exclude self from the count
+    n_adjacent = countOverlaps(gr, gr, maxgap=adjacent_window, ignore.strand=TRUE) - 1
+    is_dense = n_adjacent > max_adjacent_breakends
+    # skip the whole breakpoint if either breakend is in a dense region
+    is_dense = is_dense | is_dense[partner_lookup]
+    if (any(is_dense)) {
+      write(paste(Sys.time(), "Skipping transitive linkage for", sum(is_dense), "of", length(gr),
+        "breakends with >", max_adjacent_breakends, "adjacent breakends within", adjacent_window, "bp"), stderr())
+      find_transitive_for = find_transitive_for & !is_dense
+      can_traverse_through = can_traverse_through & !is_dense
+    }
+  }
   result_df = data.frame(transitive_start=character(), transitive_end=character(), bp_path=character(), min_length=integer(), max_length=integer())
   terminal_df = .adjacent_breakends(gr, gr, maxgap=transitive_call_slop, allowed_orientation=c("--", "++")) %>%
     filter(
