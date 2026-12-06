@@ -216,6 +216,13 @@ RUN mkdir /opt/gridss/ /data
 COPY --from=gridss_builder_c /opt/gridss/gridsstools /opt/gridss/
 COPY --from=gridss_builder_java /opt/gridss/gridss-${GRIDSS_VERSION}-gridss-jar-with-dependencies.jar /opt/gridss/
 RUN pip3 install tqdm
+# sv_annotate and sv_collect_metrics (ugbio_sv in ugbio-utils), the Python replacement of AnnotateVariants.
+# It needs only pysam, numpy and parasail, installed above. The Ubuntu pip is too old to build a pyproject-only package.
+ARG UGBIO_UTILS_REF=d8c23f7983a85cefd40725534720d6c0c4c1f2ea
+RUN pip3 install --no-cache-dir --upgrade pip && \
+	pip3 install --no-cache-dir --no-deps \
+		"ugbio_sv @ https://github.com/Ultimagen/ugbio-utils/archive/${UGBIO_UTILS_REF}.tar.gz#subdirectory=src/sv" && \
+	sv_annotate --help > /dev/null
 # linux-libc-dev (kernel headers) only carries unfixed kernel CVEs and is needed only for compiling.
 # Everything is compiled by now, so remove it together with the packages depending on it (libc6-dev,
 # build-essential, *-dev). No autoremove: it would drop runtime libraries the R packages link against.
