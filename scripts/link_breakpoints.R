@@ -78,6 +78,7 @@ full_vcf = raw_vcf
 if (argv$gc) { gc() }
 # hard filter unpaired breakpoints (caused by inconsistent scoring across the two breakends)
 full_vcf = full_vcf[is.na(info(full_vcf)$MATEID) | info(full_vcf)$MATEID %in% names(full_vcf)]
+rm(raw_vcf)
 
 full_vcf = align_breakpoints(full_vcf, refgenome = refgenome)
 # Add header fields
@@ -348,7 +349,9 @@ if (!is.na(argv$fulloutput)) {
   vcf_chr = as.numeric(gsub("\\D", "", vcf_chr))
   vcf_pos = start(rowRanges(vcf[is.na(info(vcf)$MATEID) & (info(vcf)$LOCAL_LINKED_BY !="")]))
   vcf_alt_orig = rowRanges(vcf[is.na(info(vcf)$MATEID) & (info(vcf)$LOCAL_LINKED_BY !="")])$ALT
-  vcf_alt = rowRanges(vcf[is.na(info(vcf)$MATEID) & (info(vcf)$LOCAL_LINKED_BY !="")])$ALT
+  # A plain list: assigning one element of a CharacterList copies the whole list
+  vcf_alt = as.list(vcf_alt_orig)
+  ref_has_chr = !is.null(refgenome) && grepl("^chr", seqnames(seqinfo(refgenome))[1])
 
   # Keep only the part before the comma if a comma exists
   vcf_linked_by <- str_replace(vcf_linked_by, ",.*$", "")
@@ -371,7 +374,7 @@ if (!is.na(argv$fulloutput)) {
       stopifnot(vcf_chr[indices[1]] == vcf_chr[indices[2]])
       
       # add the relevant part to ALT
-      if (!grepl("^chr", seqnames(seqinfo(refgenome))[1])) {
+      if (!ref_has_chr) {
         vcf_alt[first_pos] = paste0(vcf_alt_orig[[first_pos]], 'NNNNNNNNNN', vcf_alt_orig[[second_pos]], '[', vcf_chr[[second_pos]],':',vcf_pos[[second_pos]],'[')
         vcf_alt[second_pos] = paste0(']', vcf_chr[first_pos],':',vcf_pos[first_pos],']', vcf_alt_orig[[first_pos]], 'NNNNNNNNNN', vcf_alt_orig[[second_pos]])
       
@@ -405,15 +408,7 @@ if (!is.na(argv$fulloutput)) {
     dplyr::filter(sum_qual != 0) %>%
     dplyr::select(sourceId, linked_by)
   # Extract FILTER values for each sourceId in filtered_df from the VCF
-  filtered_df$vcf_filter <- sapply(filtered_df$sourceId, function(id) {
-    # Assuming `row.names(vcf)` or another identifier corresponds to sourceId
-    idx <- match(id, row.names(vcf))
-    if (!is.na(idx)) {
-      return(rowRanges(vcf)$FILTER[idx])
-    } else {
-      return(NA)
-    }
-  })
+  filtered_df$vcf_filter <- rowRanges(vcf)$FILTER[match(filtered_df$sourceId, row.names(vcf))]
 
   # Split the FILTER strings into vectors of individual filters, remove duplicates within each linked_by group, and collapse back to strings
   filtered_df <- filtered_df %>%
@@ -422,18 +417,14 @@ if (!is.na(argv$fulloutput)) {
               .groups = 'drop') %>%
     mutate(vcf_filter = ifelse(vcf_filter %in% c("PASS;cohortMinSize", "cohortMinSize;PASS"), "PASS", vcf_filter))
 
-  # Loop through each linked_by group to update the VCF FILTER values accordingly
-  for (i in 1:nrow(filtered_df)) {
-    linked_by_id <- filtered_df$linked_by[i]
-    filter_value <- filtered_df$vcf_filter[i]
-
-    # Find sourceIds belonging to the current linked_by group
-    source_ids_in_group <- event_link_df$sourceId[event_link_df$linked_by == linked_by_id]
-
-    # Update the FILTER values for these sourceIds in the VCF
-    vcf_idx_to_update <- which(row.names(vcf) %in% source_ids_in_group)
-    VariantAnnotation::fixed(vcf)$FILTER[vcf_idx_to_update]<- filter_value
-  }
+  # Update every group's sourceIds in one assignment; a sourceId in several groups keeps the last group's value
+  group_of <- match(event_link_df$linked_by, filtered_df$linked_by, incomparables = NA)
+  updates <- data.frame(sourceId = event_link_df$sourceId, group = group_of)[!is.na(group_of), ]
+  updates <- updates[order(updates$group), ]
+  updates <- updates[!duplicated(updates$sourceId, fromLast = TRUE), ]
+  vcf_idx_to_update <- which(row.names(vcf) %in% updates$sourceId)
+  VariantAnnotation::fixed(vcf)$FILTER[vcf_idx_to_update] <-
+    filtered_df$vcf_filter[updates$group[match(row.names(vcf)[vcf_idx_to_update], updates$sourceId)]]
   
   writeVcf(vcf, argv$fulloutput, index=TRUE)
 }
