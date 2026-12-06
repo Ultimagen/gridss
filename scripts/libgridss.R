@@ -599,6 +599,12 @@ get_db_comparision_df = function(dbExisting, dbNew, suffix=c(".old", ".new"), sa
 #' @param report When report is "shortest", only the shortest transitive breakpoint chain is reported,
 #' "all" reports all chains,
 #' and "max2" reports the two chains with the least number of hops
+#' @param max_adjacent_breakends breakpoints with more than this number of other
+#' breakends within adjacent_window bases of either of their breakends are excluded
+#' from transitive linkage (neither linked nor traversed through). Path search in
+#' such breakpoint-dense regions (typically repeats/artefacts) explodes combinatorially.
+#' Set to NA to disable.
+#' @param adjacent_window window (bases either side of a breakend) used to count adjacent breakends
 #' @return id of the
 transitive_breakpoints <- function(
     gr,
@@ -611,10 +617,38 @@ transitive_breakpoints <- function(
     max_hops=4,
     max_intermediate_paths=1000,
     max_active_paths=100000,
+    max_adjacent_breakends=500,
+    adjacent_window=1000,
     report=c("shortest", "max2", "all")) {
   ordinal_lookup = seq_len(length(gr))
   names(ordinal_lookup) = names(gr)
   partner_lookup = ordinal_lookup[gr$partner]
+  if (!is.na(max_adjacent_breakends) && length(gr) > 0) {
+    # exclude self from the count
+    n_adjacent = countOverlaps(gr, gr, maxgap=adjacent_window, ignore.strand=TRUE) - 1
+    is_dense = n_adjacent > max_adjacent_breakends
+    # skip the whole breakpoint if either breakend is in a dense region
+    is_dense = is_dense | is_dense[partner_lookup]
+    if (any(is_dense)) {
+      write(paste(Sys.time(), "Skipping transitive linkage for", sum(is_dense), "of", length(gr),
+        "breakends with >", max_adjacent_breakends, "adjacent breakends within", adjacent_window, "bp"), stderr())
+      find_transitive_for = find_transitive_for & !is_dense
+      can_traverse_through = can_traverse_through & !is_dense
+    }
+  }
+  result_df = data.frame(transitive_start=character(), transitive_end=character(), bp_path=character(), min_length=integer(), max_length=integer())
+  terminal_df = .adjacent_breakends(gr, gr, maxgap=transitive_call_slop, allowed_orientation=c("--", "++")) %>%
+    filter(
+      queryHits != subjectHits & queryHits != partner_lookup[subjectHits] &
+      min_traversed < transitive_call_slop & max_traversed > -transitive_call_slop &
+      find_transitive_for[queryHits] & can_traverse_through[subjectHits])
+  # A path can only complete at a breakend we traversed through (current_to
+  # always satisfies can_traverse_through) that is also a terminal_df query.
+  # If no such breakend exists, no transitive call can be found: skip the
+  # (potentially very expensive) traversal graph construction entirely.
+  if (nrow(terminal_df) == 0 || !any(can_traverse_through[terminal_df$queryHits])) {
+    return(tibble(transitive_start=character(), transitive_end=character(), bp_path=character(), min_length=numeric(), max_length=numeric()))
+  }
   next_df = .traversal_next_breakpoint(gr, max_traversed_length, min_segment_length) %>%
     # prevent self-intersections
     filter(queryHits != subjectHits & queryHits != partner_lookup[subjectHits]) %>%
@@ -633,13 +667,6 @@ transitive_breakpoints <- function(
       can_traverse_through[dest_from] &
       can_traverse_through[dest_to])
 
-  terminal_df = .adjacent_breakends(gr, gr, maxgap=transitive_call_slop, allowed_orientation=c("--", "++")) %>%
-    filter(
-      queryHits != subjectHits & queryHits != partner_lookup[subjectHits] &
-      min_traversed < transitive_call_slop & max_traversed > -transitive_call_slop &
-      find_transitive_for[queryHits] & can_traverse_through[subjectHits])
-
-  result_df = data.frame(transitive_start=character(), transitive_end=character(), bp_path=character(), min_length=integer(), max_length=integer())
   # start with the first traversal away from the putative transitive call
   active_df = terminal_df %>%
     mutate(
@@ -749,15 +776,32 @@ transitive_breakpoints <- function(
 #' Note that the subject breakend orientation does not affect the traversal distance.
 .adjacent_breakends <- function(query, subject, maxgap, allowed_orientation=c("--", "-+", "+-", "++")) {
   allowed_orientation = match.arg(allowed_orientation, several.ok=TRUE)
-  findOverlaps(query, subject, maxgap=maxgap, ignore.strand=TRUE) %>%
-    as.data.frame() %>%
-    dplyr::filter(paste0(strand(query[queryHits]), strand(subject[subjectHits])) %in% allowed_orientation) %>%
-    dplyr::mutate(
-      start_end_traversed=(end(subject[subjectHits]) - start(query[queryHits])) * ifelse(as.logical(strand(query[queryHits])=="-"), 1, -1),
-      end_start_traversed=(start(subject[subjectHits]) - end(query[queryHits])) * ifelse(as.logical(strand(query[queryHits])=="-"), 1, -1)) %>%
-    dplyr::mutate(min_traversed=pmin(start_end_traversed, end_start_traversed)) %>%
-    dplyr::mutate(max_traversed=pmax(start_end_traversed, end_start_traversed)) %>%
-    dplyr::select(-start_end_traversed, -end_start_traversed)
+  # Work on plain vectors rather than subsetting the GRanges by hit index:
+  # in breakpoint-dense regions there can be >100M hits and materialising
+  # query[queryHits] (with all metadata columns) exhausts memory.
+  # Encode strands as integer codes so the orientation check is a cheap
+  # integer lookup rather than a paste0() over every hit.
+  strand_levels = c("+", "-", "*")
+  qstrand = match(as.character(strand(query)), strand_levels)
+  sstrand = match(as.character(strand(subject)), strand_levels)
+  allowed = matrix(FALSE, 3, 3)
+  allowed[cbind(match(substr(allowed_orientation, 1, 1), strand_levels), match(substr(allowed_orientation, 2, 2), strand_levels))] = TRUE
+  hits = findOverlaps(query, subject, maxgap=maxgap, ignore.strand=TRUE)
+  qh = queryHits(hits)
+  sh = subjectHits(hits)
+  rm(hits)
+  keep = allowed[cbind(qstrand[qh], sstrand[sh])]
+  qh = qh[keep]
+  sh = sh[keep]
+  rm(keep)
+  direction = ifelse(qstrand[qh] == 2L, 1, -1)
+  start_end_traversed = (end(subject)[sh] - start(query)[qh]) * direction
+  end_start_traversed = (start(subject)[sh] - end(query)[qh]) * direction
+  data.frame(
+    queryHits=qh,
+    subjectHits=sh,
+    min_traversed=pmin(start_end_traversed, end_start_traversed),
+    max_traversed=pmax(start_end_traversed, end_start_traversed))
 }
 #' Adjusts the nominal breakpoint position towards
 #' @param  align alignment position within any interval of uncertainty.
