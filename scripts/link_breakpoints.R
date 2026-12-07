@@ -22,6 +22,7 @@ argp = add_argument(argp, "--fulloutput", help="Full call set excluding obviousl
 argp = add_argument(argp, "--scriptdir", default=thisFile(), help="Path to libgridss.R script")
 argp = add_argument(argp, "--configdir", default=".", help="Path to gridss.config.R script relative to scriptdir. Defaults to '.' (same directory as libgridss.R)")
 argp = add_argument(argp, "--gc", flag=TRUE, help="Perform garbage collection after freeing of large objects. ")
+argp = add_argument(argp, "--min_qual", type="numeric", default=NA, help="Minimum QUAL of a linked breakpoint (single breakends: times gridss.single_breakend_multiplier). Default gridss.min_qual of gridss.config.R")
 argv = parse_args(argp)
 
 for (argname in c("input")) {
@@ -54,6 +55,10 @@ if (file.exists(libgridssfile)) {
   setwd(argv$scriptdir)
   source("libgridss.R")
   setwd(tmpwd)
+  if (!is.na(argv$min_qual)) {
+    # assembly-only support (ugbio_sv sv_annotate) gives lower QUAL than GRIDSS AnnotateVariants
+    gridss.min_qual = argv$min_qual
+  }
 } else {
   msg = paste("Could not find libgridss.R in", argv$scriptdir, " - please specify a --scriptdir path to a directory containing the required scripts")
   write(msg, stderr())
