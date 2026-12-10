@@ -218,7 +218,7 @@ COPY --from=gridss_builder_java /opt/gridss/gridss-${GRIDSS_VERSION}-gridss-jar-
 RUN pip3 install tqdm
 # sv_annotate, sv_collect_metrics, sv_link and sv_convert (ugbio_sv in ugbio-utils): Python replacements of AnnotateVariants (assembly-only support), link_breakpoints.R and convert_vcf_format.R.
 # It needs only pysam, numpy and parasail, installed above. The Ubuntu pip is too old to build a pyproject-only package.
-ARG UGBIO_UTILS_REF=7f280bbc45e3b42cba2cbf18d6ef681b0af8ea78
+ARG UGBIO_UTILS_REF=ce348231ec62d323973428c1c50bd56cd390a89e
 RUN pip3 install --no-cache-dir --upgrade pip && \
 	pip3 install --no-cache-dir --no-deps \
 		"ugbio_sv @ https://github.com/Ultimagen/ugbio-utils/archive/${UGBIO_UTILS_REF}.tar.gz#subdirectory=src/sv" && \
