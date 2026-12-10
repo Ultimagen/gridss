@@ -266,6 +266,36 @@ def read_is_candidate_for_realign(read: pysam.AlignedSegment, min_required_softc
         return True
     return False
 
+def _alignment(read):
+    """(chrom, 1-based pos, strand, CIGAR with H as S) as written in SA tags; None for an unmapped record"""
+    if read.is_unmapped or read.cigarstring is None:
+        return None
+    return read.reference_name, read.reference_start + 1, "-" if read.is_reverse else "+", read.cigarstring.replace("H", "S")
+
+
+def update_sa_tag(read, moved):
+    """Point the SA entries of a record to the new alignments of realigned records.
+
+    The other alignments of a contig are realigned in other processes (one per chromosome), so their SA entries
+    can be fixed only after all chromosomes are done.
+    @param moved: (contig name, chrom, pos, strand, CIGAR) before realignment -> (chrom, pos, strand, CIGAR, MAPQ, NM)
+    @return: The number of SA entries changed
+    """
+    if not moved or not read.has_tag("SA"):
+        return 0
+    old = read.get_tag("SA").rstrip(";").split(";")
+    new = []
+    for entry in old:
+        chrom, pos, strand, cigar, _, nm = entry.split(",")
+        fields = moved.get((read.query_name, chrom, int(pos), strand, cigar))
+        if fields is not None:
+            *fields, new_nm = fields
+            entry = ",".join(map(str, fields + [nm if new_nm is None else new_nm]))  # keep NM if the record has none
+        new.append(entry)
+    read.set_tag("SA", ";".join(new) + ";", value_type="Z")
+    return sum(a != b for a, b in zip(old, new))
+
+
 def realign_homopolymers(cram_path, output_path, reference_path, homopolymer_length=10, contig=None, min_required_softclip_length=10):
     """
     Find and realign homopolymers in reads in a CRAM file
@@ -275,6 +305,7 @@ def realign_homopolymers(cram_path, output_path, reference_path, homopolymer_len
     @param homopolymer_length: The length of homopolymers to search for
     @param contig: The contig to process
     @param min_required_softclip_length: The minimum required soft clip length in the alignment to attempt realignment
+    @return: read count, count of reads with homopolymers, alignment choices, and the moved alignments (see update_sa_tag)
     """
     # Open the CRAM file
     reference = pyfaidx.Fasta(reference_path, build_index=False)
@@ -293,6 +324,7 @@ def realign_homopolymers(cram_path, output_path, reference_path, homopolymer_len
     count = 0
     count_homopolymer = 0
     choices = [0, 0, 0, 0]
+    moved = {}
 
     with pysam.AlignmentFile(cram_path) as cram:
         with pysam.AlignmentFile(output_path, mode='wb', header=cram.header) as output:
@@ -300,6 +332,7 @@ def realign_homopolymers(cram_path, output_path, reference_path, homopolymer_len
             for read in cram.fetch(contig):
                 count += 1
                 sequence = read.query_sequence
+                original = _alignment(read)
                 # Skip reads without a query sequence, or with ambiguous bases
                 skip_read = sequence is None or not all(c in 'atgc' for c in sequence.lower())
                 skip_read = skip_read or not read_is_candidate_for_realign(read, min_required_softclip_length)
@@ -340,10 +373,10 @@ def realign_homopolymers(cram_path, output_path, reference_path, homopolymer_len
                                                                                                      start_end_del_tuples)
                     choices[choice] += 1
 
-                    if choice == 0 | choice == 1:
-                        read.is_reverse = False
-                    else:
-                        read.is_reverse = True
+                    # choices 0/1 align the record as stored and keep its strand; choices 2/3 align its reverse
+                    # complement (align_and_choose has reversed the sequence and qualities), so the strand flips
+                    if choice in (2, 3):
+                        read.is_reverse = not read.is_reverse
 
                     # Add insertions and deletions into the CIGAR string
                     updated_cigar = cigar
@@ -370,15 +403,17 @@ def realign_homopolymers(cram_path, output_path, reference_path, homopolymer_len
                         raise AssertionError(
                             f"failed for read: {read.query_name}\ncigar: {adjusted_cigar}\ncigar_len:{calculate_sequence_length_by_cigar(adjusted_cigar)}\nseq_len:{len(sequence)}\nsequence: {sequence}\nedited_sequence: {edited_sequence}")
 
-                    output.write(read)
                 else:
                     adjusted_cigar = adjust_and_merge_cigar(read.cigarstring)
                     if adjusted_cigar != read.cigarstring:
                         read.cigar = cigar_string_to_cigartuples(adjusted_cigar)
-                    output.write(read)
+                if original is not None and _alignment(read) != original:
+                    nm = read.get_tag("NM") if read.has_tag("NM") else None
+                    moved[(read.query_name, *original)] = (*_alignment(read), read.mapping_quality, nm)
+                output.write(read)
 
     reference.close()
-    return count, count_homopolymer, choices
+    return count, count_homopolymer, choices, moved
 
 
 
@@ -541,71 +576,82 @@ def insert_operation_into_cigar(cigar, position, op_size, start_pos, op_type):
     return updated_cigar, start_pos
 
 
-parser = argparse.ArgumentParser(description='Find and realign homopolymers in reads.')
-parser.add_argument('--input', required=True, help='The input CRAM file')
-parser.add_argument('--output', required=True, help='The output CRAM file')
-parser.add_argument('--reference', required=True, help='The reference genome FASTA file')
-parser.add_argument('--homopolymer_length', type=int, default=10, help='The length of homopolymers to search for')
-parser.add_argument('--min_required_softclip_length', type=int, default=10, help='The minimum required soft clip length in the alignment to attempt realignment')
-parser.add_argument("--n_jobs", help="n_jobs of parallel on contigs", type=int, default=-1)
-args = parser.parse_args()
-
 MIN_CONTIG_LENGTH = 100000
 
-with pysam.AlignmentFile(args.input, "rc") as cram_file:
-    # Get the list of contig names
-    contigs = cram_file.references
-    # Get the list of contig lengths
-    contig_lengths = cram_file.lengths
-    large_contigs = [
-        contigs[i] for i in range(len(contigs)) if contig_lengths[i] > MIN_CONTIG_LENGTH
-    ]
 
-    results = Parallel(n_jobs=args.n_jobs, backend="multiprocessing", max_nbytes=None)(
-        delayed(realign_homopolymers)(
-            args.input, f"{args.output}{contig}.bam", args.reference, args.homopolymer_length, contig, args.min_required_softclip_length
+def main():
+    parser = argparse.ArgumentParser(description='Find and realign homopolymers in reads.')
+    parser.add_argument('--input', required=True, help='The input CRAM file')
+    parser.add_argument('--output', required=True, help='The output CRAM file')
+    parser.add_argument('--reference', required=True, help='The reference genome FASTA file')
+    parser.add_argument('--homopolymer_length', type=int, default=10, help='The length of homopolymers to search for')
+    parser.add_argument('--min_required_softclip_length', type=int, default=10, help='The minimum required soft clip length in the alignment to attempt realignment')
+    parser.add_argument("--n_jobs", help="n_jobs of parallel on contigs", type=int, default=-1)
+    args = parser.parse_args()
+
+    with pysam.AlignmentFile(args.input, "rc") as cram_file:
+        # Get the list of contig names
+        contigs = cram_file.references
+        # Get the list of contig lengths
+        contig_lengths = cram_file.lengths
+        large_contigs = [
+            contigs[i] for i in range(len(contigs)) if contig_lengths[i] > MIN_CONTIG_LENGTH
+        ]
+
+        results = Parallel(n_jobs=args.n_jobs, backend="multiprocessing", max_nbytes=None)(
+            delayed(realign_homopolymers)(
+                args.input, f"{args.output}{contig}.bam", args.reference, args.homopolymer_length, contig, args.min_required_softclip_length
+            )
+            for contig in tqdm.tqdm(large_contigs)
         )
-        for contig in tqdm.tqdm(large_contigs)
-    )
-    total_count = 0
-    total_count_homopolymer = 0
-    total_choices = [0, 0, 0, 0]
-    for count, count_homopolymer, choices in results:
-        total_count += count
-        total_count_homopolymer += count_homopolymer
-        total_choices = [total_choices[i] + choices[i] for i in range(4)]
+        total_count = 0
+        total_count_homopolymer = 0
+        total_choices = [0, 0, 0, 0]
+        moved = {}
+        for count, count_homopolymer, choices, contig_moved in results:
+            moved.update(contig_moved)
+            total_count += count
+            total_count_homopolymer += count_homopolymer
+            total_choices = [total_choices[i] + choices[i] for i in range(4)]
 
-    # sort and index the contig files
-    for contig in large_contigs:
-        pysam.sort("-o", f"{args.output}{contig}_sorted.bam", f"{args.output}{contig}.bam")
-        pysam.index(f"{args.output}{contig}_sorted.bam")
+        # sort and index the contig files
+        for contig in large_contigs:
+            pysam.sort("-o", f"{args.output}{contig}_sorted.bam", f"{args.output}{contig}.bam")
+            pysam.index(f"{args.output}{contig}_sorted.bam")
 
-    # merge the contig files together
-    with pysam.AlignmentFile(args.output, mode='wb', header=cram_file.header) as output:
-        with pysam.AlignmentFile(args.input) as cram:
-            for contig in contigs:
-                if contig in large_contigs:
-                    with pysam.AlignmentFile(f"{args.output}{contig}_sorted.bam") as contig_file:
-                        for read in contig_file:
-                            output.write(read)
-                else:
-                    # copy the reads from the original file in case the contig is short
-                    for read in cram.fetch(contig):
-                            output.write(read)
-                            total_count +=1
+        # merge the contig files together
+        sa_changed = 0
+        with pysam.AlignmentFile(args.output, mode='wb', header=cram_file.header) as output:
+            with pysam.AlignmentFile(args.input) as cram:
+                for contig in contigs:
+                    if contig in large_contigs:
+                        with pysam.AlignmentFile(f"{args.output}{contig}_sorted.bam") as contig_file:
+                            for read in contig_file:
+                                sa_changed += update_sa_tag(read, moved)
+                                output.write(read)
+                    else:
+                        # copy the reads from the original file in case the contig is short
+                        for read in cram.fetch(contig):
+                                sa_changed += update_sa_tag(read, moved)
+                                output.write(read)
+                                total_count +=1
 
-    # remove the contig files
-    for contig in large_contigs:
-        os.remove(f"{args.output}{contig}.bam")
-        os.remove(f"{args.output}{contig}_sorted.bam")
-        os.remove(f"{args.output}{contig}_sorted.bam.bai")
+        # remove the contig files
+        for contig in large_contigs:
+            os.remove(f"{args.output}{contig}.bam")
+            os.remove(f"{args.output}{contig}_sorted.bam")
+            os.remove(f"{args.output}{contig}_sorted.bam.bai")
 
-    pysam.index(args.output)
+        pysam.index(args.output)
 
-    logger.info(f"Total reads: {total_count}")
-    logger.info(f"Reads with homopolymers: {total_count_homopolymer}")
-    logger.info(f"Reads where original sequence is better: {total_choices[0]}")
-    logger.info(f"Reads where original sequence is better (local): {total_choices[1]}")
-    logger.info(f"Reads where reverse complement sequence is better: {total_choices[2]}")
-    logger.info(f"Reads where reverse complement sequence is better (local): {total_choices[3]}")
+        logger.info(f"Total reads: {total_count}")
+        logger.info(f"Reads with homopolymers: {total_count_homopolymer}")
+        logger.info(f"Reads where original sequence is better: {total_choices[0]}")
+        logger.info(f"Reads where original sequence is better (local): {total_choices[1]}")
+        logger.info(f"Reads where reverse complement sequence is better: {total_choices[2]}")
+        logger.info(f"Reads where reverse complement sequence is better (local): {total_choices[3]}")
+        logger.info(f"SA tag entries updated to realigned alignments: {sa_changed}")
 
+
+if __name__ == "__main__":
+    main()
