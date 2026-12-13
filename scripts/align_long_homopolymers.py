@@ -277,22 +277,25 @@ def update_sa_tag(read, moved):
     """Point the SA entries of a record to the new alignments of realigned records.
 
     The other alignments of a contig are realigned in other processes (one per chromosome), so their SA entries
-    can be fixed only after all chromosomes are done.
-    @param moved: (contig name, chrom, pos, strand, CIGAR) before realignment -> (chrom, pos, strand, CIGAR, MAPQ, NM)
+    can be fixed only after all chromosomes are done. Entries are matched with hard clips read as soft clips,
+    because GRIDSS keeps H in the CIGARs it writes to SA tags.
+    @param moved: (contig name, chrom, pos, strand, CIGAR with H as S) before realignment
+                  -> (chrom, pos, strand, CIGAR, MAPQ, NM) after it
     @return: The number of SA entries changed
     """
-    if not moved or not read.has_tag("SA"):
-        return 0
-    old = read.get_tag("SA").rstrip(";").split(";")
+    old = [e for e in read.get_tag("SA").split(";") if e] if moved and read.has_tag("SA") else []
     new = []
     for entry in old:
-        chrom, pos, strand, cigar, _, nm = entry.split(",")
-        fields = moved.get((read.query_name, chrom, int(pos), strand, cigar))
+        f = entry.split(",")
+        fields = moved.get((read.query_name, f[0], int(f[1]), f[2], f[3].replace("H", "S")))
         if fields is not None:
-            *fields, new_nm = fields
-            entry = ",".join(map(str, fields + [nm if new_nm is None else new_nm]))  # keep NM if the record has none
+            *fields, nm = fields
+            if nm is None:  # the record has no NM tag: keep the old value
+                nm = f[5] if len(f) > 5 else ""
+            entry = ",".join(map(str, fields + [nm]))
         new.append(entry)
-    read.set_tag("SA", ";".join(new) + ";", value_type="Z")
+    if new != old:
+        read.set_tag("SA", ";".join(new) + ";", value_type="Z")
     return sum(a != b for a, b in zip(old, new))
 
 
@@ -409,7 +412,7 @@ def realign_homopolymers(cram_path, output_path, reference_path, homopolymer_len
                         read.cigar = cigar_string_to_cigartuples(adjusted_cigar)
                 if original is not None and _alignment(read) != original:
                     nm = read.get_tag("NM") if read.has_tag("NM") else None
-                    moved[(read.query_name, *original)] = (*_alignment(read), read.mapping_quality, nm)
+                    moved[(read.query_name, *original)] = (*_alignment(read)[:3], read.cigarstring, read.mapping_quality, nm)
                 output.write(read)
 
     reference.close()

@@ -98,6 +98,7 @@ def test_moved_alignment_is_returned(tmp_path):
     with pysam.AlignmentFile(str(tmp_path / "out.bam")) as f:
         r = next(f.fetch(until_eof=True))
     assert moved == {("c", "chr1", START + 1, "+", f"12S50M4D{len(seq) - 62}M"): (*alh._alignment(r), 60, None)}
+    assert "H" not in r.cigarstring  # so _alignment(r) is also the record's own CIGAR
 
 
 def _record(header, name, chrom, pos, is_reverse, cigar, sa):
@@ -123,3 +124,20 @@ def test_update_sa_tag_follows_moved_alignments():
     assert supp.get_tag("SA") == "chr1,1001,+,58M42S,60,3;"  # no NM on the moved record: the old NM stays
     assert alh.update_sa_tag(other, moved) == 0
     assert other.get_tag("SA") == "chr2,5001,+,60S40M,60,0;"
+
+
+def test_update_sa_tag_matches_hard_clipped_entries():
+    """GRIDSS writes hard clips in SA CIGARs: they match the moved alignment, which is written with its own CIGAR."""
+    header = pysam.AlignmentHeader.from_dict({"SQ": [{"SN": "chr1", "LN": 10000}]})
+    moved = {("c", "chr1", 5001, "+", "40S60M"): ("chr1", 5003, "+", "42H58M", 60, 0)}
+    primary = _record(header, "c", "chr1", 1001, False, "60M40S", "chr1,5001,+,40H60M,60,0;")
+    assert alh.update_sa_tag(primary, moved) == 1
+    assert primary.get_tag("SA") == "chr1,5003,+,42H58M,60,0;"  # NM 0 is kept as 0
+
+
+def test_update_sa_tag_leaves_empty_tag():
+    header = pysam.AlignmentHeader.from_dict({"SQ": [{"SN": "chr1", "LN": 10000}]})
+    moved = {("c", "chr1", 5001, "+", "40S60M"): ("chr1", 5003, "+", "42S58M", 60, 1)}
+    r = _record(header, "c", "chr1", 1001, False, "60M40S", "")
+    assert alh.update_sa_tag(r, moved) == 0
+    assert r.get_tag("SA") == ""
